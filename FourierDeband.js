@@ -27,7 +27,10 @@
 //  a 9576 x 6388 frame needs about 1.4-1.6 GB.
 //
 //  Documentation: FourierDeband_how_it_works.docx (algorithm, equations, validation).
-//  Author: BlackRig (erellaz).  License: MIT.
+//  Author: Erellaz.  License: MIT.
+//
+//  2.1: collapsible dialog sections (fits laptop screens); the expanded/collapsed
+//  state is remembered.  Processing unchanged from 2.0.1.
 //
 //  Modes: the active image, or a batch of files (e.g. calibrated subs before
 //  registration); batch output keeps FITS keywords, properties and astrometry.
@@ -48,10 +51,11 @@
 #include <pjsr/StdIcon.jsh>
 #include <pjsr/UndoFlag.jsh>
 #include <pjsr/NumericControl.jsh>
+#include <pjsr/SectionBar.jsh>
 #include <pjsr/DataType.jsh>
 #include <pjsr/StdCursor.jsh>
 
-#define FD_VERSION "2.0.1"
+#define FD_VERSION "2.1"
 
 // ==== CORE BEGIN ====
 // Pure ECMAScript 5 numerical core (no PJSR dependencies) so it can be
@@ -1109,7 +1113,9 @@ function FD_defaults()
       outputDir:    "",
       postfix:      "_fd",
       overwrite:    false,
-      fileList:     ""        // "|"-separated, persisted between sessions
+      fileList:     "",       // "|"-separated, persisted between sessions
+      // dialog: comma-separated keys of the expanded sections (2.1)
+      uiExpanded:   ""
    };
 }
 
@@ -1500,16 +1506,53 @@ function FD_Dialog(P)
       cb.onCheck = function(v) { if (!live) return; P[key] = v; updateEnable(); };
       return cb;
    }
-   function group(title, items)
+   // Collapsible sections (2.1): with every group expanded the dialog is taller than
+   // a laptop screen.  Each group is a SectionBar (official PJSR control) + a Control;
+   // the expanded state is tracked here (section.visible is false while the dialog
+   // is hidden) and stored in P.uiExpanded (saved with the other settings).
+   this.sectionBars = [];
+   function onToggle(bar, toggleBegin)
    {
-      var g = new GroupBox(self);
-      g.title = title;
+      if (toggleBegin) { bar.expandedState = !bar.expandedState; return; }
+      self.setVariableHeight();
+      self.adjustToContents();
+      self.setMinHeight();
+      P.uiExpanded = self.getExpanded();
+   }
+   function group(key, title, items)
+   {
+      var g = new Control(self);
       g.sizer = new VerticalSizer;
       g.sizer.margin = 6;
       g.sizer.spacing = 4;
       for (var i = 0; i < items.length; ++i) g.sizer.add(items[i]);
+      var bar = new SectionBar(self, title);
+      bar.setSection(g);
+      bar.onToggleSection = onToggle;
+      bar.sectionKey = key;
+      bar.expandedState = true;
+      self.sectionBars.push(bar);
+      g.bar = bar;
       return g;
    }
+   this.setExpanded = function(list)
+   {
+      var keys = "," + list + ",";
+      for (var i = 0; i < self.sectionBars.length; ++i)
+      {
+         var b = self.sectionBars[i];
+         b.expandedState = keys.indexOf("," + b.sectionKey + ",") >= 0;
+         if (b.expandedState) { b.section.show(); b.button.icon = self.scaledResource(":/process-interface/contract-vert.png"); }
+         else { b.section.hide(); b.button.icon = self.scaledResource(":/process-interface/expand-vert.png"); }
+      }
+   };
+   this.getExpanded = function()
+   {
+      var out = [];
+      for (var i = 0; i < self.sectionBars.length; ++i)
+         if (self.sectionBars[i].expandedState) out.push(self.sectionBars[i].sectionKey);
+      return out.join(",");
+   };
 
    this.help = new Label(this);
    this.help.frameStyle = FrameStyle_Box;
@@ -1523,6 +1566,7 @@ function FD_Dialog(P)
       "and nebulae are untouched. The noise is estimated on a copy with stars masked out and subtracted from the original. " +
       "Best on linear data. Batch mode is meant for calibrated subs <i>before</i> registration, where the " +
       "banding is still aligned with the pixel grid.";
+   this.gHelp = group("about", "About FourierDeband", [this.help]);
 
    // ---- mode
    // Each radio pair gets its own parent: Qt makes sibling radio buttons
@@ -1568,7 +1612,7 @@ function FD_Dialog(P)
       "strength but is noisier; 64-256 is a sensible range.");
    this.cbGains = check(this, "Output gain maps (single image)", "wantGains",
       "Shows the fitted row-band and column-band gains (pixel value = gain / 2; 0.5 means the model was used unchanged).");
-   this.gBand = group("Banding", [this.cbH, this.cbV, this.ncWidth, this.ncProtect, this.cbAdapt, this.ncAdaptW, this.cbGains]);
+   this.gBand = group("band", "Banding", [this.cbH, this.cbV, this.ncWidth, this.ncProtect, this.cbAdapt, this.ncAdaptW, this.cbGains]);
 
    // ---- other periodic noise
    this.cbSpikes = check(this, "Periodic pattern noise (auto-detect spectral spikes)", "spikes",
@@ -1583,7 +1627,7 @@ function FD_Dialog(P)
       "Notches the Nyquist row and column of the spectrum: even/odd pixel alternation from debayering, 2x drizzle, " +
       "or dual-readout sensors.");
    this.ncNyq = numeric(this, "Nyquist notch width (bins):", 0.5, 5, 2, "nyquistSigma", "Gaussian width of the Nyquist notches.");
-   this.gOther = group("Other Fourier-domain noise", [this.cbSpikes, this.ncK, this.ncDil, this.cbNyq, this.ncNyq]);
+   this.gOther = group("other", "Other Fourier-domain noise", [this.cbSpikes, this.ncK, this.ncDil, this.cbNyq, this.ncNyq]);
 
    // ---- protection
    this.cbStars = check(this, "Protect stars and bright structures (mask)", "protectStars",
@@ -1602,7 +1646,7 @@ function FD_Dialog(P)
       "Extra passes in which masked pixels are refilled with background + current band model (POCS). Each pass costs one " +
       "more forward+inverse FFT; 1 is enough unless large areas are masked.");
    this.cbMask = check(this, "Output protection mask (single image)", "wantMask", "Shows the mask actually used (white = protected).");
-   this.gProt = group("Protection", [this.cbStars, this.ncDetect, this.ncLow, this.ncGrow, this.ncRefine, this.cbMask]);
+   this.gProt = group("prot", "Protection", [this.cbStars, this.ncDetect, this.ncLow, this.ncGrow, this.ncRefine, this.cbMask]);
 
    // ---- output
    this.ncStr = numeric(this, "Strength:", 0, 1, 2, "strength", "Fraction of the modelled noise that is removed.");
@@ -1619,7 +1663,7 @@ function FD_Dialog(P)
       "Shows exactly what was subtracted (offset +0.5). In batch mode it is saved next to each output as <name><postfix>_removed.");
    this.cbDiag = check(this, "Output spectrum diagnostic (channel 0, single image only)", "wantDiag",
       "Centered log-magnitude spectrum with attenuated regions tinted red. Use it on one representative sub to tune the settings before a batch run.");
-   this.gOut = group("Output", [this.ncStr, rbs, this.cbNoise, this.cbDiag]);
+   this.gOut = group("out", "Output", [this.ncStr, rbs, this.cbNoise, this.cbDiag]);
 
    // ---- batch
    this.files = new TreeBox(this);
@@ -1697,7 +1741,7 @@ function FD_Dialog(P)
       "If unchecked, an existing output gets a _1, _2 ... suffix instead of being replaced.");
    var pps = new HorizontalSizer; pps.spacing = 6; pps.add(pl); pps.add(this.postEdit); pps.addSpacing(16); pps.add(this.cbOver); pps.addStretch();
 
-   this.gBatch = group("Batch files", [this.files, fbs, ods, pps]);
+   this.gBatch = group("batch", "Batch files", [this.files, fbs, ods, pps]);
    this.syncFiles();
 
    // ---- buttons
@@ -1705,7 +1749,7 @@ function FD_Dialog(P)
    this.btReset.onClick = function()
    {
       var d = FD_defaults();
-      for (var k in d) if (k != "fileList" && k != "outputDir") P[k] = d[k];
+      for (var k in d) if (k != "fileList" && k != "outputDir" && k != "uiExpanded") P[k] = d[k];
       self.ok(); self.resetRequested = true;
    };
    this.btOK = new PushButton(this); this.btOK.text = "Execute"; this.btOK.icon = this.scaledResource(":/icons/ok.png");
@@ -1742,15 +1786,18 @@ function FD_Dialog(P)
    this.sizer = new VerticalSizer;
    this.sizer.margin = 8;
    this.sizer.spacing = 6;
-   this.sizer.add(this.help);
    this.sizer.add(this.targetSizer);
-   this.sizer.add(this.gBand);
-   this.sizer.add(this.gOther);
-   this.sizer.add(this.gProt);
-   this.sizer.add(this.gOut);
-   this.sizer.add(this.gBatch, 100);
+   var groups = [this.gHelp, this.gBand, this.gOther, this.gProt, this.gOut, this.gBatch];
+   for (var gi = 0; gi < groups.length; ++gi)
+   {
+      this.sizer.add(groups[gi].bar);
+      this.sizer.add(groups[gi], groups[gi] === this.gBatch ? 100 : 0);
+   }
+   this.sizer.addSpacing(4);
    this.sizer.add(bs);
    this.windowTitle = "FourierDeband " + FD_VERSION;
+   this.setExpanded(P.uiExpanded);
+   this.ensureLayoutUpdated();
    this.adjustToContents();
    this.setMinSize();
 }
