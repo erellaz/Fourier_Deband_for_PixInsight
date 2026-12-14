@@ -19,3 +19,16 @@ PixInsight classes.
 ![Project Screenshot](./Menu.webp)
 
 Author: Black Rig (Erellaz). License: MIT
+
+# Installing
+
+The URL to use for the PixInsight scripts automatic upload:
+
+https://raw.githubusercontent.com/erellaz/SatelliteTrailRemover/refs/heads/main/updates/
+Note 1: the url for PixInsight updates must have a trailing slash to work (if the url is copied into a forum or a web page, those editors may automatically drop the trailing slash).
+
+Note 2: if you try to access the second url via a browser you get a 404 error, this is an expected behavior, the same as with all other PixInsight scripts installed or updated via url.
+
+Note 3: a script that goes into Model Builder (so the script that integrates into WBPP) cannot be signed: Signing needs a #feature-id line, while the builder explicitly forbids to have one. So all Pipeline builder scripts will show a warning “no valid signature”. The interactive scripts, however, are signed with my developer ID.
+
+1, 2 and 3 are well documented problems all PixInsight developers have to contend with. It is up to the PixInsight Development Team to do something about it. The alternative is to copy the scripts from the GitHub repo directly (first link), but then you lose the automatic updates functionality.
